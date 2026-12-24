@@ -27,6 +27,7 @@ import asyncio
 import logging
 import time
 from datetime import timedelta
+from typing import NoReturn
 
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
@@ -79,6 +80,11 @@ HANDSHAKE_ATTEMPTS = 3
 # name (no bond stored on the heater) a few are enough to call the bond lost.
 SILENT_LINKS_BOND_HINTED = 3
 SILENT_LINKS_BOND_LOST = 10
+# Refused subscribes. A good bond is refused now and then and accepted minutes
+# later (issue #1), so the bond is only called lost after several refusals with
+# no good poll in between, spread over a while. Both limits must be reached.
+REFUSALS_BOND_LOST = 5
+REFUSALS_BOND_LOST_AFTER = 600.0   # seconds since the first of them
 # The heater advertises only while nothing is connected to it. Home Assistant
 # skips its advertisement callbacks when the data has not changed, so the
 # time it last heard the heater is read from the Bluetooth history instead.
@@ -94,6 +100,10 @@ LINK_STATES = ["connected", "idle", "released", "in_use_elsewhere", "reconnectin
 
 class _Transient(Exception):
     """A poll problem that does not need the link torn down."""
+
+
+class _BondRefused(Exception):
+    """The heater refused to encrypt the link, even after pair()."""
 
 
 class RinnaiCoordinator(DataUpdateCoordinator[dict]):
@@ -144,6 +154,8 @@ class RinnaiCoordinator(DataUpdateCoordinator[dict]):
         self.last_good_frame = None          # aware datetime of the last valid poll
         self.bond_lost = False
         self._silent_links = 0
+        self._refusals = 0
+        self._first_refusal = 0.0
         self._adv_name: str | None = None
         self.seconds_since_advertisement: float | None = None
         self._was_advertising: bool | None = None
@@ -235,21 +247,17 @@ class RinnaiCoordinator(DataUpdateCoordinator[dict]):
             await self._teardown()
             self._schedule_backoff()
             self._failed(stage)
+            self._check_silent_links()
             raise _Transient(f"Bluetooth {stage} step timed out") from err
-        except UpdateFailed:
+        except _BondRefused as err:
             await self._teardown()
             self._schedule_backoff()
-            self._failed("not_bonded")
-            self._set_bond_lost(True)
-            raise
+            self._bond_refused(err)
         except Exception:
             await self._teardown()
             self._schedule_backoff()
             self._failed(stage)
-            if self._silent_links >= SILENT_LINKS_BOND_LOST or (
-                self._silent_links >= SILENT_LINKS_BOND_HINTED and self.unbonded_hint
-            ):
-                self._set_bond_lost(True)
+            self._check_silent_links()
             raise
         self._backoff = 0.0
         self.connections += 1
@@ -263,9 +271,10 @@ class RinnaiCoordinator(DataUpdateCoordinator[dict]):
         on the bonded device is what encrypts it. (1.5.0 briefly dropped that
         retry and could not reconnect after a re-pair, while the same bond
         subscribed fine from bluetoothctl.) Only when the subscribe is still
-        refused afterwards is the bond reported as lost; a real new pairing
+        refused afterwards does it count as a refusal; a real new pairing
         needs the heater's button and an interactive agent, so pair() cannot
-        create one here.
+        create one here. A timeout or a dropped link on the way is not a
+        refusal, only one more link that never opened a session.
         """
         assert self._client is not None
         try:
@@ -281,12 +290,14 @@ class RinnaiCoordinator(DataUpdateCoordinator[dict]):
                 await self._client.pair()
             async with asyncio.timeout(STEP_TIMEOUT):
                 await self._client.start_notify(R.NOTIFY_UUID, self._on_notify)
-        except Exception as err:  # noqa: BLE001
-            raise UpdateFailed(
-                "Heater refused an encrypted connection. It is not bonded with "
-                "this adapter: press the Bluetooth button on the heater and pair "
-                "again (see README, 'Bonding')."
-            ) from err
+        except Exception as err:
+            if isinstance(err, BleakError) and _is_auth_error(err):
+                raise _BondRefused(str(err)) from err
+            _LOGGER.debug(
+                "Securing the link failed without a refusal: %s: %s", type(err).__name__, err
+            )
+            self._silent_links += 1
+            raise
 
     def _schedule_backoff(self) -> None:
         base = self._base_interval.total_seconds()
@@ -345,6 +356,41 @@ class RinnaiCoordinator(DataUpdateCoordinator[dict]):
     def _notify_health(self) -> None:
         """Push health changes; the base class stays quiet on repeated failures."""
         self.hass.loop.call_soon(self.async_update_listeners)
+
+    def _check_silent_links(self) -> None:
+        if self._silent_links >= SILENT_LINKS_BOND_LOST or (
+            self._silent_links >= SILENT_LINKS_BOND_HINTED and self.unbonded_hint
+        ):
+            self._set_bond_lost(True)
+
+    def _bond_refused(self, err: _BondRefused) -> NoReturn:
+        """Count a refusal; report the bond as lost only once they persist."""
+        now = time.monotonic()
+        if self._refusals == 0:
+            self._first_refusal = now
+        self._refusals += 1
+        _LOGGER.log(
+            logging.WARNING if self._refusals == 1 else logging.DEBUG,
+            "Rinnai %s refused an encrypted connection (%d since the last good poll): %s",
+            self.address, self._refusals, err,
+        )
+        if (
+            self._refusals >= REFUSALS_BOND_LOST
+            and now - self._first_refusal >= REFUSALS_BOND_LOST_AFTER
+        ):
+            self._set_bond_lost(True)
+        if self.bond_lost:
+            self._failed("not_bonded")
+            raise UpdateFailed(
+                "Heater refused an encrypted connection. It is not bonded with "
+                "this adapter: press the Bluetooth button on the heater and pair "
+                f"again (see README, 'Bonding'). {err}"
+            ) from err
+        self._failed("subscribe")
+        raise _Transient(
+            f"heater refused an encrypted connection ({self._refusals} since the "
+            f"last good poll); usually temporary, retrying: {err}"
+        ) from err
 
     def _set_bond_lost(self, lost: bool) -> None:
         if lost == self.bond_lost:
@@ -612,6 +658,7 @@ class RinnaiCoordinator(DataUpdateCoordinator[dict]):
             self._last_success = time.monotonic()
             self.last_good_frame = dt_util.utcnow()
             self._silent_links = 0
+            self._refusals = 0
             self._set_bond_lost(False)
             self._set_pace()
             if self.on_demand and not self._active():
@@ -700,4 +747,7 @@ def _is_remote(scanner) -> bool:
 
 def _is_auth_error(err: Exception) -> bool:
     text = str(err).lower()
-    return any(s in text for s in ("encrypt", "authenticat", "insufficient", "not paired"))
+    return any(s in text for s in (
+        # "pairing failed" is how an ESPHome proxy reports a refused pair().
+        "encrypt", "authenticat", "insufficient", "not paired", "pairing failed",
+    ))
