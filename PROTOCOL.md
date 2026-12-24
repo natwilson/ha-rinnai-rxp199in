@@ -66,8 +66,9 @@ Notes:
   episodes that day were not the heater's doing: one followed the host's
   record being removed after a transient `\I` silence, the other was a
   central that did not request encryption (see below).
-- Whether a *new* pairing displaces an existing bond is open. One RX199i
-  refused a second adapter until the first bond was cleared (issue #1).
+- Whether a *new* pairing displaces an existing bond is open. An RX199i was
+  paired with a second adapter without clearing the first bond (issue #1);
+  whether the first bond still worked afterwards was not checked.
 - The app keeps its connection while it is in the background. Its
   Disconnect button releases the heater, and so does force-closing the app:
   after a force-close the heater was advertising again and the host
@@ -209,8 +210,16 @@ Counters have genuine **100-unit hardware resolution** — the app's round numbe
 | 17–18 | always 0 | ? |
 | 31–32 | always 0 | Total Bath Fill Amount? |
 | 35–36 | always 0 | ? |
-| 39–40 | 2188, later 2591; did not move during a 13-minute burn | slow counter |
+| 39–40 | +1 about every 6 h, burner on or off | clock, probably time powered on (see below) |
 | 43–48 | `01A7 01A7 0000` | constants / config |
+
+**Bytes 39–40 are a clock, not burner time.** Ten days of frames from an RX199i
+(issue #1) show 41 ticks in 246 h 20 min, 6 h 0.5 min each, including ticks with
+no burner run; a 16.9-minute burn did not advance it. Counting back puts zero at
+about the day that heater was first connected, and a 60 s power cut did not reset
+it, so it is probably time powered on. The RXP199iN gives 6.1 h per tick over two
+days (2734 to 2742), but about 3 ticks fewer than a strict 6 h clock between
+2026-10-29 (2591) and 2026-12-05 (2734); not explained.
 
 **Water Through Heater (33–34)** rose by 10 during a shower plus recirculation
 run that moved about 10 gallons (cross-checked against Total Heat Energy and the

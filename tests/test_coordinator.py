@@ -471,24 +471,82 @@ async def test_unencrypted_link_is_secured_with_pair_and_is_not_a_lost_bond(coor
     assert coord.last_failure_stage == "none"
 
 
-async def test_refused_encryption_reports_lost_bond(hass, coord, heater):
+async def _refused_poll(coord):
+    coord._next_connect = 0
+    with pytest.raises(UpdateFailed) as err:
+        await coord._async_update_data()
+    return str(err.value)
+
+
+async def test_persistent_refusals_report_lost_bond(hass, coord, heater):
     from homeassistant.helpers import issue_registry as ir
 
+    issue_id = f"bond_lost_{ADDRESS}"
     heater.refuse_notify = True
-    with pytest.raises(UpdateFailed, match="not bonded"):
-        await coord._async_update_data()
-    assert heater.pair_calls == 1             # tried once; still refused
+    for _ in range(C.REFUSALS_BOND_LOST + 1):       # enough of them, but too quickly
+        assert "usually temporary" in await _refused_poll(coord)
+    assert coord.bond_lost is False
+    assert coord.last_failure_stage == "subscribe"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+    coord._first_refusal -= C.REFUSALS_BOND_LOST_AFTER
+    assert "not bonded" in await _refused_poll(coord)
     assert coord.bond_lost is True
     assert coord.last_failure_stage == "not_bonded"
     assert coord.link_state == "bond_lost"
-    issue_id = f"bond_lost_{ADDRESS}"
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
 
     heater.refuse_notify = False              # bonded again
     coord._next_connect = 0
     await coord._async_update_data()
     assert coord.bond_lost is False
+    assert coord._refusals == 0
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_few_refusals_over_a_long_time_are_not_a_lost_bond(coord, heater):
+    heater.refuse_notify = True
+    await _refused_poll(coord)
+    coord._first_refusal -= C.REFUSALS_BOND_LOST_AFTER
+    await _refused_poll(coord)
+    assert coord.bond_lost is False
+
+
+async def test_one_refusal_keeps_the_last_good_data(coord, heater):
+    # Issue #1: refused mid-run, then accepted again on the same bond.
+    await coord._async_update_data()
+    await coord._teardown()
+    heater.refuse_notify = True
+    data = await coord._async_update_data()
+    assert data["outgoing_temp"] == 96
+    assert coord.bond_lost is False
+    assert "Insufficient Authentication" in coord.last_failure
+
+
+@pytest.mark.parametrize("kind", ["timeout", "dropped"])
+async def test_link_lost_while_securing_is_not_a_refusal(coord, heater, kind):
+    async def pair():
+        if kind == "timeout":
+            await asyncio.sleep(5)
+        raise BleakError("[org.bluez.Error.NotConnected] Not Connected")
+
+    heater.refuse_notify = True
+    heater.pair = pair
+    for n in range(1, C.SILENT_LINKS_BOND_LOST + 1):
+        assert coord.bond_lost is False
+        await _refused_poll(coord)
+        assert (coord._refusals, coord._silent_links) == (0, n)
+    assert coord.bond_lost is True            # but a link that never works still counts
+
+
+async def test_proxy_pairing_failure_counts_as_a_refusal(coord, heater):
+    async def pair():
+        raise BleakError("Pairing failed due to error: 85")
+
+    heater.refuse_notify = True
+    heater.pair = pair
+    await _refused_poll(coord)
+    assert coord._refusals == 1
 
 
 async def test_silent_links_with_unbonded_name_mean_lost_bond(coord, heater):

@@ -2,6 +2,24 @@
 
 Newest first. Each entry records *why*, since most of these were hard-won.
 
+## 1.5.1 — no more false "lost bond" reports
+Reported on an RX199i (issue #1): `bond_lost` came up five times in a month, and
+every time the heater then reconnected on the same bond. Following the repair
+notice would have meant re-pairing over a good bond.
+
+- **One refused subscribe no longer means a lost bond.** It now takes at least 5
+  refusals over at least 10 minutes with no good poll in between. Retries come
+  at roughly 0, 30 and 90 s, so a smaller count would still trip on a short
+  outage.
+- **A timeout or dropped link while encrypting is not a refusal.** Any error in
+  that step used to count as one. It now counts as a link that never opened a
+  session, which reports a lost bond only after 10 (3 with the `P ` name).
+- **Last-good data is kept** for the usual 5 minutes after a refusal, instead of
+  the entities going unavailable at once.
+- The underlying Bluetooth error is logged and shown in the failure reason.
+- Docs: `\L` bytes 39–40 are a roughly 6-hour clock; the RX199i is no longer
+  cited as holding a single bond.
+
 ## 1.5.0 — connection robustness, and sharing the link
 Prompted by a morning lost to re-bonding after the phone app was used
 (2026-11-22). The integration failed setup with "did not answer the `\I`

@@ -93,10 +93,9 @@ quit
   the LED is solid and try again. One RX199i accepted pairing only with the
   LED solid (issue #1).
 - **Bonds are per adapter.** Change dongles and you must bond again.
-- **How many bonds the heater keeps is not settled.** One RX199i refused a
-  second adapter until the old bond was cleared (issue #1), but an RXP199iN
-  held the Rinnai app's bond and Home Assistant's at the same time (see
-  *The Rinnai app and other devices*).
+- **The heater can keep more than one bond.** An RXP199iN held the Rinnai app's
+  bond and Home Assistant's at the same time (see *The Rinnai app and other
+  devices*). The maximum is not known.
 - With no bond stored, or in pairing mode, some units advertise as
   `P Rinnai RX  <serial>`; once bonded the name is plain
   `Rinnai RX  <serial>`. Both are discovered.
@@ -106,8 +105,8 @@ quit
   **repair notice** (Settings → Repairs) with these steps, which clears by
   itself once the heater answers again. A power cut may do the same, though one unit kept its bond through a
   60 s power cut and reconnected by itself. Symptoms: connections drop immediately with
-  `NotConnected`, or the integration reports it "refused an encrypted
-  connection". Bond again.
+  `NotConnected`, or the integration keeps reporting it "refused an
+  encrypted connection". Bond again if the repair notice appears.
 
 Then add the integration (it is usually auto-discovered).
 
@@ -147,10 +146,9 @@ Things to know:
   its connection, and the heater stays in use. Pressing Disconnect in the
   app, or force-closing it, releases the heater; after a force-close Home
   Assistant reconnected on the first try.
-- **A new pairing may be different.** That test reused existing pairings. One
-  owner's heater refused a second adapter until the first bond was cleared
-  (issue #1), so pairing a *new* device with the button may still displace
-  an older bond. If Home Assistant's bond is refused afterwards, pair again
+- **A new pairing may be different.** That test reused existing pairings.
+  Whether pairing a *new* device with the button displaces an older bond is
+  not known. If Home Assistant's bond is refused afterwards, pair again
   as in *Bonding*.
 - Do not remove Home Assistant's pairing record on the strength of one failed
   connection. A single "did not answer the `\I` session handshake" is usually
@@ -170,9 +168,10 @@ What the integration does about it:
   `minutes`) disconnects Home Assistant and keeps it off the heater so the
   app or a technician can connect; it turns itself off after 15 minutes.
   Also use it while pairing from `bluetoothctl`.
-- If the heater really does refuse Home Assistant's bond (the subscribe is
-  still rejected after asking for encryption), **Bluetooth Link State** reads
-  `bond_lost` and a repair notice appears with the pairing steps.
+- If the heater keeps refusing Home Assistant's bond (at least 5 refusals over
+  at least 10 minutes, with no good poll in between), **Bluetooth Link State**
+  reads `bond_lost` and a repair notice appears with the pairing steps. A
+  refusal now and then is normal and clears by itself.
 - **Reconnect Now** (or `rinnai_ble.reconnect`) ends a release or a reconnect
   wait immediately, for example right after re-pairing. If the press fails,
   Home Assistant shows a pop-up with the reason and what to check.
@@ -266,7 +265,7 @@ can still be missed, so treat the count as a lower bound.
 
 | Symptom | Cause / fix |
 |---|---|
-| `refused an encrypted connection`, `Insufficient encryption` | Not bonded with this adapter. See *Bonding* |
+| `refused an encrypted connection`, `Insufficient encryption` | Often temporary: wait for the retries. If a repair notice appears, or you never bonded this adapter, see *Bonding* |
 | Setup retries with `NotConnected` | The heater drops the link right after connecting: usually a lost bond, sometimes the phone app holding the connection. Close the app, then bond again |
 | `did not answer the \I session handshake` | The link opened but the heater stayed silent. Seen briefly right after bonding; if it persists and a repair notice appears, the bond was replaced. See *Bonding* |
 | `GATT Protocol Error: Unlikely Error` | The heater rejected the subscribe. Seen once on the first attempt after re-pairing; the next retry connected |
