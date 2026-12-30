@@ -19,7 +19,7 @@ this file alone.
 | Command characteristic | `C0850003-...` — write **without response** |
 | Response characteristic | `C0850002-...` — **notify** |
 | Encryption | **Required.** Characteristics need a bonded link |
-| Device name | `Rinnai RX  <serial>` (two spaces) |
+| Device name | `Rinnai RX  <serial>` or `Rinnai CX  <serial>` (two spaces) |
 | Address type | random |
 
 A second service, `0000D0FF-3C17-D293-8E48-14FE2E4DA212` (chars `FFD1`–`FFE0`),

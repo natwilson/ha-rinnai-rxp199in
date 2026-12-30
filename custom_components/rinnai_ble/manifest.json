@@ -4,7 +4,9 @@
   "bluetooth": [
     { "service_uuid": "c0850001-eca2-441e-9f57-cfab262fe9c0", "connectable": true },
     { "local_name": "Rinnai RX*", "connectable": true },
-    { "local_name": "P Rinnai RX*", "connectable": true }
+    { "local_name": "P Rinnai RX*", "connectable": true },
+    { "local_name": "Rinnai CX*", "connectable": true },
+    { "local_name": "P Rinnai CX*", "connectable": true }
   ],
   "codeowners": ["@natwilson"],
   "config_flow": true,

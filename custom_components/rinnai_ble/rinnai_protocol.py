@@ -183,10 +183,10 @@ def is_rinnai_name(name: str | None) -> bool:
 
     Usually ``Rinnai RX  <serial>``. Some units advertise ``P Rinnai RX
     <serial>`` and no service UUID at all (issue #1, an RX199i), so the name
-    has to be matched anywhere in the string.
+    has to be matched anywhere in the string. Commercial units like the CX199i
+    advertise as ``Rinnai CX  <serial>``, also with no service UUID.
     """
-    return "Rinnai RX" in (name or "")
-
+    return any(model in (name or "") for model in ("Rinnai RX", "Rinnai CX"))
 
 K_LENGTH = 9  # bytes
 K_QUERY = "0" * (K_LENGTH * 2)  # what the app sends on every poll
